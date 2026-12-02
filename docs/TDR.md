@@ -46,7 +46,7 @@ All recommendations below were approved as proposed.
 
 ## D. Errors & recovery
 - D1 All N2 search tracks failing → FAILED (not UNVERIFIABLE).
-- D2 LLM: 60 s timeout, SDK max_retries=2, one repair attempt on validation failure, then FAILED.
+- D2 LLM: 60 s timeout, up to 3 exponential-backoff retries (2s/4s/8s) on transient 429/503, one repair attempt on validation failure, then FAILED.
 - D3 Zero grounded signals → FAILED (`NO_GROUNDED_SIGNALS`), no draft.
 - D4 N6 constraint check + 1 regeneration, then warning.
 - D5 Out-of-range sub-scores → validation error → repair path.
@@ -59,17 +59,17 @@ All recommendations below were approved as proposed.
 - E2 Reject `not ip.is_global` + IPv4-mapped IPv6 unwrap.
 - E3 resolved domain must appear in a search-returned URL.
 - E4 Ports 80/443 only. E5 512 KB cap on decoded bytes; text/html only.
-- E6 Redaction also on error_reason / API responses; patterns: configured keys, Bearer, sk-ant-…, tvly-….
+- E6 Redaction also on error_reason / API responses; patterns: configured keys, Bearer, AIza…, tvly-….
 - E7 Only http(s) hrefs rendered. E9 Inputs stripped of quotes/control chars before query building.
 - E10 Fence-escape match is case/whitespace-insensitive. E11 Subpages: same host or www variant.
 - H3 (replaces E8) Public deployment gated by shared `ACCESS_TOKEN` + per-IP rate limit; CORS restricted.
 
 ## F. Stack
-- F1/DECIDE-5 Default model `claude-sonnet-5-5` (env `ANTHROPIC_MODEL`).
+- F1/DECIDE-5 Default model `gemini-3.5-flash-lite` (env `GEMINI_MODEL`).
 - F2 Fakes only inside pytest for fault injection; `pytest -m live` hits real APIs.
 - F3 Tier-1 = Tavily topic=news, days=180; include_raw_content on.
 - F4 trafilatura 2.x Document object handled. F5 sse-starlette. F6 InterruptedBanner.tsx included. F7 5 presets (EC-5 typed manually).
-- **F9 (new, during build)** SRS §Phase 2 requires forced `tool_choice={"type":"tool"}`. Claude Sonnet 5.5 returns 400 on forced tool choice. Replaced with SDK structured outputs (`beta.messages.parse(output_format=<PydanticModel>)`) which yields the same contract: a validated Pydantic v2 instance + exact token usage. Server-side refusal fallback (`fallbacks="default"`) enabled.
+- **F9 (amended)** Provider switched to Google Gemini via `google-genai` SDK (`client.aio.models.generate_content`) using `types.GenerateContentConfig(system_instruction=..., response_mime_type="application/json", response_json_schema=schema_cls.model_json_schema())` with `temperature` omitted (deprecated in Gemini 3.5/3.6). Outputs are validated via `schema_cls.model_validate_json(response.text)` with token counts from `response.usage_metadata`, preserving the same structured-output contract. Includes bounded exponential backoff (up to 3 retries: 2s/4s/8s) for transient 429 (`RESOURCE_EXHAUSTED`) and 503 errors, plus `finish_reason` block/empty-response handling.
 
 ## H. Case-study alignment
 - H1/DECIDE-6 Prospect = account (company-level); SDR chooses the contact. Stated assumption.

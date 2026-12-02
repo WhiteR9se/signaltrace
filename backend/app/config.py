@@ -41,7 +41,7 @@ MAX_AUDIT_RETRIES: int = 1
 MAX_CONCURRENT_RUNS: int = 3
 MAX_PENDING_RUNS: int = 20
 LLM_TIMEOUT: float = 60.0
-LLM_MAX_RETRIES: int = 2
+LLM_MAX_RETRIES: int = 3
 SSE_HEARTBEAT_SECONDS: float = 15.0
 SUBSCRIBER_QUEUE_SIZE: int = 1000
 RATE_LIMIT_PER_MINUTE: int = 10  # run creations per IP
@@ -57,12 +57,13 @@ GROUNDING_DISCLAIMER = (
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    ANTHROPIC_API_KEY: str = ""
+    GEMINI_API_KEY: str = ""
     TAVILY_API_KEY: str = ""
-    ANTHROPIC_MODEL: str = "claude-sonnet-5-5"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/signaltrace.db"
     ACCESS_TOKEN: str = ""
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    CORS_ORIGIN_REGEX: str = ""  # e.g. https://signaltrace-[a-z0-9-]+\.vercel\.app for Vercel previews
     STATIC_DIR: str = ""  # set in the container to serve the built frontend
 
     @property

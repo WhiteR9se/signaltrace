@@ -17,8 +17,9 @@ from app.models import LEVELS, Run, TelemetryEvent, utcnow_iso
 REDACTED = "[REDACTED_SECRET]"
 _GENERIC_PATTERNS = [
     re.compile(r"Bearer\s+[A-Za-z0-9._~+/\-]+=*", re.IGNORECASE),
-    re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"AIza[0-9A-Za-z\-_]{35}"),
     re.compile(r"tvly-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"),  # user:password@ inside any connection URL
 ]
 
 
@@ -28,7 +29,13 @@ class Redactor:
     def __init__(self, secrets: list[str] | None = None):
         if secrets is None:
             s = get_settings()
-            secrets = [s.ANTHROPIC_API_KEY, s.TAVILY_API_KEY, s.ACCESS_TOKEN]
+            from urllib.parse import urlsplit
+
+            try:  # a Postgres URL carries a password (Neon); never let it reach telemetry
+                db_password = urlsplit(s.DATABASE_URL).password
+            except ValueError:
+                db_password = None
+            secrets = [s.GEMINI_API_KEY, s.TAVILY_API_KEY, s.ACCESS_TOKEN, db_password]
         # Guard: an empty or very short secret would redact everything.
         self._literals = sorted({x for x in secrets if x and len(x) >= 8}, key=len, reverse=True)
 

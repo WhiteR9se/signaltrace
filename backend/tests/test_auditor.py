@@ -78,15 +78,15 @@ def test_quote_normalisation():
 
 
 @pytest.mark.live
-async def test_live_claude_classifies_extrapolation_as_partial():
+async def test_live_gemini_classifies_extrapolation_as_partial():
     """Live: the real auditor prompt must classify the SRS canonical example as PARTIALLY_SUPPORTED/REWRITE."""
     from app.agent import prompts
     from app.agent.nodes import _signal_blocks
     from app.config import get_settings
-    from app.tools.llm import AnthropicStructuredClient
+    from app.tools.llm import GeminiStructuredClient
 
     s = get_settings()
-    llm = AnthropicStructuredClient(s.ANTHROPIC_API_KEY, s.ANTHROPIC_MODEL)
+    llm = GeminiStructuredClient(s.GEMINI_API_KEY, s.GEMINI_MODEL)
     sig = VerifiedSignal(id="S1", tier="TIER_2_HIRING", title="Hiring", source_url="https://acme.com/careers",
                          quote_snippet=HIRING_QUOTE, scraped_at="t", intent_bridge_score=0.8, source_authority="official")
     res = await llm.generate_structured(

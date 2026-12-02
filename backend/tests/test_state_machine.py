@@ -1,3 +1,4 @@
+import pytest
 """State machine: startup reconciliation (Phase 1) + routing/HITL/resume (Phase 3+)."""
 import json
 
@@ -88,6 +89,9 @@ async def test_unique_constraint_blocks_duplicate_sequence(db):
 async def test_wal_mode_enabled(db):
     from sqlalchemy import text
 
+    if not database.is_sqlite(db):
+        pytest.skip("SQLite-only (WAL pragma)")
+
     async with database.session() as s:
         mode = (await s.execute(text("PRAGMA journal_mode"))).scalar()
         fk = (await s.execute(text("PRAGMA foreign_keys"))).scalar()
@@ -163,18 +167,18 @@ async def test_ec2_sparse_mode_switches_weights_and_skips_typo_llm(db, emitter):
 
 
 async def test_ec3_typo_detected_searched_both_and_auto_corrected(db, emitter):
-    u = "https://www.anthropic.com/company"
-    search = FakeSearch(default=[sr(u, "Anthropic", "AI safety company building Claude")])
+    u = "https://www.snowflake.com/company"
+    search = FakeSearch(default=[sr(u, "Snowflake", "Cloud data platform")])
     llm = FakeLLM({
-        "TypoCheckSchema": TypoCheckSchema(suspected_typo=True, canonical_candidate="Anthropic", reasoning="transposed r/o"),
-        "CandidateExtractionSchema": CandidateExtractionSchema(candidates=[cand("Anthropic", "anthropic.com", [u], 0.85, 0.95, 0.9)]),
+        "TypoCheckSchema": TypoCheckSchema(suspected_typo=True, canonical_candidate="Snowflake", reasoning="transposed n/o"),
+        "CandidateExtractionSchema": CandidateExtractionSchema(candidates=[cand("Snowflake", "snowflake.com", [u], 0.85, 0.95, 0.9)]),
     })
-    run, types, _, _ = await _run_to_n3(emitter, llm, search, company_name="Anthorpic",
-                                        description="AI safety lab building Claude", intent="Selling GPU observability")
+    run, types, _, _ = await _run_to_n3(emitter, llm, search, company_name="Sonwflake",
+                                        description="Cloud data platform", intent="Selling GPU observability")
     prof = json.loads(run.input_profile_json)
     assert prof["suspected_typo"] and prof["typo_similarity"] == 0.8889
     assert [t for t, *_ in search.queries] == ["A", "B", "C"]
-    assert '"Anthorpic"' in search.queries[0][1] and '"Anthropic"' in search.queries[1][1] and '"Anthropic"' in search.queries[2][1]
+    assert '"Sonwflake"' in search.queries[0][1] and '"Snowflake"' in search.queries[1][1] and '"Snowflake"' in search.queries[2][1]
     assert "ENTITY_AUTO_CORRECTED" in types and "EC-3" in json.loads(run.detected_edge_cases_json)
 
 
@@ -323,3 +327,67 @@ async def test_historical_signal_forbids_temporal_words(db, emitter):
     regen_prompt = [u for n, _, u in llm.calls if n == "OutreachDraftLLM"][1]
     assert "temporal word 'recent'" in regen_prompt
     assert "recent" not in json.loads(run.output_draft_json)["draft"]["email_body_clean"].lower()
+
+
+# ------------------------------------------------------------------ Phase 5: HITL + recovery through the API
+from tests.conftest import wait_status  # noqa: E402
+
+
+async def test_hitl_resolve_resumes_at_n4_without_rerunning_n1_n3(api, monkeypatch):
+    llm, search = api.orch.services.llm, api.orch.services.search
+    calls, queries = [], []
+    orig_llm, orig_search = llm.generate_structured, search.search
+
+    async def spy_llm(s, u, schema, max_tokens=8000):
+        calls.append(schema.__name__)
+        return await orig_llm(s, u, schema, max_tokens)
+
+    async def spy_search(q, **kw):
+        queries.append(kw.get("track"))
+        return await orig_search(q, **kw)
+
+    monkeypatch.setattr(llm, "generate_structured", spy_llm)
+    monkeypatch.setattr(search, "search", spy_search)
+    rid = (await api.post("/api/runs", json={"company_name": "Google Systems", "description": "IT networking vendor in Pune, India",
+                                            "outreach_intent": "Offering B2B managed cloud backup partnerships"})).json()["run_id"]
+    paused = await wait_status(api, rid, {"AWAITING_DISAMBIGUATION"})
+    assert [c["candidate_id"] for c in paused["candidates"]] == ["E1", "E2"] and paused["gate"]["margin"] < 0.22
+    before_calls, before_q = list(calls), list(queries)
+    calls.clear(), queries.clear()
+    r = await api.post(f"/api/runs/{rid}/resolve", json={"candidate_id": "E1"})
+    assert r.status_code == 202 and r.json()["resume_at"] == "N4"
+    done = await wait_status(api, rid, {"COMPLETED", "FAILED"})
+    assert done["status"] == "COMPLETED", done["error_reason"]
+    assert "TypoCheckSchema" not in calls and "CandidateExtractionSchema" not in calls
+    assert set(queries) == {"TIER_1", "TIER_2"} and {"A", "B", "C"} <= set(before_q)
+    types = [e["event_type"] for e in done["events"]]
+    assert types.count("INPUT_PROFILED") == 1 and types.count("CANDIDATES_SCORED") == 1
+    i = types.index("HUMAN_DISAMBIGUATION_CONFIRMED")
+    assert "HOMONYM_REJECTED" in types[i:] and types.index("NODE_RESUMED") > i
+    assert done["selected_candidate_id"] == "E1" and "EC-1" in done["detected_edge_cases"]
+
+
+async def test_restart_interrupted_run_resumes_from_checkpoint(api):
+    """Simulate a crash after N3: row left RUNNING with checkpoints -> reconcile -> retry runs N4..N7 only."""
+    import app.main as main_mod
+    from app import database as dbm
+    from app.models import Run as R
+
+    rid = (await api.post("/api/runs", json={"company_name": "Stripe", "description": "Online payments infrastructure for internet businesses",
+                                            "outreach_intent": "Selling on-call tooling"})).json()["run_id"]
+    done = await wait_status(api, rid, {"COMPLETED"})
+    async with dbm.session() as s:  # rewind to "crashed during N4"
+        r = await s.get(R, rid)
+        r.status, r.last_completed_node = "RUNNING", "N3"
+        r.raw_signals_json = r.verified_signals_json = r.draft_candidate_json = r.output_draft_json = None
+        r.audit_retry_count = 0
+        await s.commit()
+    assert rid in await main_mod.reconcile_orphaned_runs()
+    run = (await api.get(f"/api/runs/{rid}")).json()
+    assert run["status"] == "INTERRUPTED" and run["events"][-1]["event_type"] == "SYSTEM_RECOVERY_RECONCILED"
+    r = await api.post(f"/api/runs/{rid}/retry")
+    assert r.json()["resume_at"] == "N4"
+    final = await wait_status(api, rid, {"COMPLETED", "FAILED"})
+    assert final["status"] == "COMPLETED" and final["output"]["evidence_alignment_score"] == 1.0
+    n_profiled = sum(e["event_type"] == "INPUT_PROFILED" for e in final["events"])
+    assert n_profiled == 1

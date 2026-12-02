@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "Last-Event-ID", "X-Access-Token"],
     )
@@ -60,7 +61,19 @@ def create_app() -> FastAPI:
     async def health() -> dict:
         return {"status": "ok"}
 
-    from app.api.routes import router
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+
+    from app.api.routes import ApiError, api_error_response, router
+
+    @app.exception_handler(ApiError)
+    async def _api_error(_req, exc: ApiError):
+        return api_error_response(exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(_req, exc: RequestValidationError):
+        errs = [{"loc": list(e.get("loc", [])), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()]
+        return JSONResponse({"detail": errs, "code": "VALIDATION_ERROR"}, status_code=422)
 
     app.include_router(router)
 

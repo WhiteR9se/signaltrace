@@ -119,31 +119,43 @@ async def test_body_cap_512kb():
 
 
 async def test_llm_client_returns_validated_instance_and_tokens():
-    """Structured client against a recorded Messages API response (transport-level fake)."""
+    """Structured client against a recorded Gemini generateContent response + transient 429 retry."""
     import json as _json
 
     import httpx2
 
     from app.schemas import TypoCheckSchema
-    from app.tools.llm import AnthropicStructuredClient
+    from app.tools.llm import GeminiStructuredClient
 
     body = {
-        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
-        "content": [{"type": "text", "text": _json.dumps({"suspected_typo": True, "canonical_candidate": "Anthropic", "reasoning": "transposed letters"})}],
-        "stop_reason": "end_turn", "stop_sequence": None,
-        "usage": {"input_tokens": 120, "output_tokens": 30},
+        "candidates": [{
+            "content": {"role": "model", "parts": [{"text": _json.dumps(
+                {"suspected_typo": True, "canonical_candidate": "Snowflake", "reasoning": "transposed letters"}
+            )}]},
+            "finishReason": "STOP",
+        }],
+        "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 30, "totalTokenCount": 150},
     }
-    seen = {}
+    seen = {"calls": 0}
 
     def handler(req):
+        seen["calls"] += 1
         seen["body"] = _json.loads(req.content)
+        if seen["calls"] == 1:
+            return httpx2.Response(429, json={"error": {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"}})
         return httpx2.Response(200, json=body)
 
-    client = AnthropicStructuredClient("sk-ant-test-0000000000", "claude-sonnet-5-5",
-                                       http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    client = GeminiStructuredClient(
+        "AIzaSyTestKey00000000000000000000000000",
+        "gemini-3.5-flash-lite",
+        retry_base_delay=0.0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
     res = await client.generate_structured("sys", "user", TypoCheckSchema)
-    assert isinstance(res.parsed, TypoCheckSchema) and res.parsed.canonical_candidate == "Anthropic"
+    assert seen["calls"] == 2
+    assert isinstance(res.parsed, TypoCheckSchema) and res.parsed.canonical_candidate == "Snowflake"
     assert (res.input_tokens, res.output_tokens) == (120, 30)
-    assert "tool_choice" not in seen["body"]  # forced tool choice is rejected by Sonnet 5.5 (TDR F9)
-    assert seen["body"]["output_config"]["format"]["type"] == "json_schema"
-    assert seen["body"]["fallbacks"] == "default"
+    gen_cfg = seen["body"]["generationConfig"]
+    assert "temperature" not in gen_cfg
+    assert gen_cfg["responseMimeType"] == "application/json"
+    assert "responseJsonSchema" in gen_cfg

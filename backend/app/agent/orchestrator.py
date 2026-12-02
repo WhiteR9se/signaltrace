@@ -39,7 +39,7 @@ class Services:
 
 
 def default_services() -> Services:
-    from app.tools.llm import AnthropicStructuredClient, LLMError
+    from app.tools.llm import GeminiStructuredClient, LLMClientError
     from app.tools.scraper import SafeScraper
     from app.tools.search import SearchError, TavilySearchClient
 
@@ -57,7 +57,7 @@ def default_services() -> Services:
             return getattr(self._o, name)
 
     return Services(
-        llm=_Lazy(lambda: AnthropicStructuredClient(s.ANTHROPIC_API_KEY, s.ANTHROPIC_MODEL), LLMError),
+        llm=_Lazy(lambda: GeminiStructuredClient(s.GEMINI_API_KEY, s.GEMINI_MODEL), LLMClientError),
         search=_Lazy(lambda: TavilySearchClient(s.TAVILY_API_KEY), SearchError),
         scraper=SafeScraper(),
     )

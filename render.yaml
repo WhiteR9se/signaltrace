@@ -1,0 +1,30 @@
+# Render Blueprint — Plan A backend (docs/Choices.md §8).
+# Render dashboard → New → Blueprint → pick this repo. Fill the `sync: false` values when asked.
+services:
+  - type: web
+    name: signaltrace-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # exactly ONE worker: the live event bus and run semaphore live in process memory
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: DATABASE_URL          # Neon connection string, pasted as-is (postgresql://...?sslmode=require)
+        sync: false
+      - key: ACCESS_TOKEN          # any long random string; give it only to reviewers
+        sync: false
+      - key: CORS_ORIGINS          # your Vercel URL, e.g. https://signaltrace.vercel.app
+        sync: false
+      - key: CORS_ORIGIN_REGEX     # optional: allow Vercel preview URLs
+        value: "https://signaltrace-[a-z0-9-]+\\.vercel\\.app"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
