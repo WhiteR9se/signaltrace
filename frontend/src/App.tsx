@@ -68,7 +68,8 @@ export default function App() {
         <div className="flex items-center gap-2">
           <Radar size={18} />
           <span className="font-semibold tracking-tight">SignalTrace</span>
-          <span className="font-mono text-[10px] text-zinc-500">grounded GTM outreach · auditable agent</span>
+          <span className="font-mono text-[10px] text-zinc-500">grounded GTM outreach · auditable agent · </span>
+          <span className="font-mono text-[10px] text-red-500">FOR DEMO PURPOSES ONLY -[USE "1b07621c744a88433eb8da667b566401" AS DUMMY ACCESS TOKEN FOR TESTING]  </span> 
         </div>
         <div className="flex items-center gap-2">
           {showToken && (
